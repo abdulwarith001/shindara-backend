@@ -1,0 +1,480 @@
+import mongoose from "mongoose";
+import { StatusCodes } from "http-status-codes";
+import { AppError } from "../../../shared/utils/customErrors";
+import ChildModel from "../../child/model/child.model";
+import { getArchiveRole } from "../../child/services/child.service";
+import { UserDocument } from "../../user/model/user.model";
+import { MemoryModel, MemoryDocument, CapturedBySummary } from "../model/memory.model";
+import { MomentModel, MomentDocument } from "../model/moment.model";
+import { calculateExactAge } from "../utils/age.util";
+import { deleteMediaByUrl } from "../../media/services/media.service";
+import {
+  CreateMemoryInput,
+  CreateMomentInput,
+  GetMomentsQuery,
+  UpdateMemoryInput,
+  UpdateMomentInput,
+} from "../schema/memory.schema";
+
+function resolveCapturedBy(user: UserDocument): CapturedBySummary {
+  const roleTitle: "Father" | "Mother" | "Guardian" =
+    user.roleLabel === "Mother"
+      ? "Mother"
+      : user.roleLabel === "Guardian"
+      ? "Guardian"
+      : "Father";
+
+  const role: "dad" | "mom" | "guardian" =
+    roleTitle === "Mother" ? "mom" : roleTitle === "Guardian" ? "guardian" : "dad";
+
+  return {
+    memberId: user._id as mongoose.Types.ObjectId,
+    name: user.name,
+    role,
+    roleTitle,
+  };
+}
+
+function formatDisplayDate(date: Date): string {
+  return date.toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+/**
+ * Create a new Memory chapter/outing
+ */
+export async function createMemory(
+  user: UserDocument,
+  input: CreateMemoryInput["body"]
+): Promise<MemoryDocument> {
+  const child = await ChildModel.findById(input.childId);
+  if (!child) {
+    throw new AppError("Child profile not found", StatusCodes.NOT_FOUND);
+  }
+
+  const role = getArchiveRole(child, user._id);
+  if (!role) {
+    throw new AppError(
+      "You do not have access to this child's archive",
+      StatusCodes.FORBIDDEN
+    );
+  }
+  if (role === "viewer" || role === "beneficiary") {
+    throw new AppError(
+      "The life archive timeline is preserved as an immutable heirloom. Creating new memories is reserved for family archivists.",
+      StatusCodes.FORBIDDEN
+    );
+  }
+
+  const occurredAt = input.occurredAt ? new Date(input.occurredAt) : new Date();
+  const displayDate = formatDisplayDate(occurredAt);
+  const capturedBy = resolveCapturedBy(user);
+
+  const memory = await MemoryModel.create({
+    childId: child._id,
+    title: input.title,
+    description: input.description || null,
+    locationName: input.locationName || null,
+    occurredAt,
+    displayDate,
+    capturedBy,
+    isFavorite: !!input.isFavorite,
+    momentsCount: 0,
+  });
+
+  return memory;
+}
+
+/**
+ * Fetch chronological timeline feed for a child with embedded moments
+ */
+export interface PaginatedMemoriesResult {
+  items: Array<MemoryDocument & { moments: MomentDocument[] }>;
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+export async function getMemoriesByChild(
+  childId: string,
+  query?: { search?: string; page?: number; limit?: number }
+): Promise<PaginatedMemoriesResult> {
+  const filter: any = { childId };
+  const search = query?.search;
+
+  if (search && search.trim()) {
+    const term = search.trim();
+    filter.$or = [
+      { title: { $regex: term, $options: "i" } },
+      { description: { $regex: term, $options: "i" } },
+      { locationName: { $regex: term, $options: "i" } },
+    ];
+  }
+
+  const page = query?.page || 1;
+  const limit = query?.limit || 10;
+  const skip = (page - 1) * limit;
+
+  const [total, memories] = await Promise.all([
+    MemoryModel.countDocuments(filter),
+    MemoryModel.find(filter)
+      .sort({ occurredAt: -1, createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+  ]);
+
+  const memoryIds = memories.map((m) => m._id);
+  const allMoments = await MomentModel.find({ memoryId: { $in: memoryIds } })
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const momentsByMemoryId = new Map<string, MomentDocument[]>();
+  for (const moment of allMoments) {
+    const key = String(moment.memoryId);
+    if (!momentsByMemoryId.has(key)) {
+      momentsByMemoryId.set(key, []);
+    }
+    momentsByMemoryId.get(key)!.push(moment as any);
+  }
+
+  const items = memories.map((m) => ({
+    ...m,
+    moments: momentsByMemoryId.get(String(m._id)) || [],
+  })) as any;
+
+  return {
+    items,
+    total,
+    page,
+    limit,
+    hasMore: skip + memories.length < total,
+  };
+}
+
+/**
+ * Fetch single memory by ID with all its moments (latest first)
+ */
+export async function getMemoryById(
+  memoryId: string
+): Promise<MemoryDocument & { moments: MomentDocument[] }> {
+  const memory = await MemoryModel.findById(memoryId).lean();
+  if (!memory) {
+    throw new AppError("Memory not found", StatusCodes.NOT_FOUND);
+  }
+
+  const moments = await MomentModel.find({ memoryId: memory._id })
+    .sort({ createdAt: -1 })
+    .lean();
+
+  return {
+    ...memory,
+    moments: moments as any,
+  } as any;
+}
+
+/**
+ * Delete a memory, all its moments, and purge all attached R2 media
+ */
+export async function deleteMemory(
+  memoryId: string,
+  user: UserDocument
+): Promise<boolean> {
+  const memory = await MemoryModel.findById(memoryId);
+  if (!memory) {
+    throw new AppError("Memory not found", StatusCodes.NOT_FOUND);
+  }
+
+  const child = await ChildModel.findById(memory.childId);
+  const role = getArchiveRole(child, user._id);
+  if (!role || role === "viewer" || role === "beneficiary") {
+    throw new AppError(
+      "You do not have permission to delete this memory",
+      StatusCodes.FORBIDDEN
+    );
+  }
+  if (role === "contributor") {
+    const authorId = String(memory.capturedBy?.memberId);
+    if (authorId !== String(user._id)) {
+      throw new AppError(
+        "Contributors can only delete memories they personally captured",
+        StatusCodes.FORBIDDEN
+      );
+    }
+  }
+
+  const moments = await MomentModel.find({ memoryId: memory._id });
+
+  // Delete all linked R2 media in background
+  for (const m of moments) {
+    const keyOrUrl = m.mediaKey || m.mediaUrl;
+    if (keyOrUrl) {
+      void deleteMediaByUrl(keyOrUrl);
+    }
+  }
+
+  await MomentModel.deleteMany({ memoryId: memory._id });
+  await MemoryModel.findByIdAndDelete(memory._id);
+
+  return true;
+}
+
+/**
+ * Create a new moment attached to a memory
+ */
+export async function createMoment(
+  user: UserDocument,
+  memoryId: string,
+  input: CreateMomentInput["body"]
+): Promise<MomentDocument> {
+  const memory = await MemoryModel.findById(memoryId);
+  if (!memory) {
+    throw new AppError("Memory not found", StatusCodes.NOT_FOUND);
+  }
+
+  const child = await ChildModel.findById(memory.childId);
+  if (!child) {
+    throw new AppError("Child profile not found", StatusCodes.NOT_FOUND);
+  }
+
+  const role = getArchiveRole(child, user._id);
+  if (!role) {
+    throw new AppError(
+      "You do not have access to this child's archive",
+      StatusCodes.FORBIDDEN
+    );
+  }
+  if (role === "viewer" || role === "beneficiary") {
+    throw new AppError(
+      "The life archive timeline is preserved as an immutable heirloom. Adding moments is reserved for family archivists.",
+      StatusCodes.FORBIDDEN
+    );
+  }
+
+  const occurredAt = input.occurredAt ? new Date(input.occurredAt) : new Date();
+  const ageAtCapture = calculateExactAge(child.birthDate, occurredAt);
+  const capturedBy = resolveCapturedBy(user);
+
+  const moment = await MomentModel.create({
+    memoryId: memory._id,
+    childId: child._id,
+    kind: input.kind,
+    caption: input.caption || null,
+    textBody: input.textBody || null,
+    verbatimQuote: input.verbatimQuote || null,
+    quoteContext: input.quoteContext || null,
+    audioDurationSeconds: input.audioDurationSeconds || null,
+    waveformPeaks:
+      input.waveformPeaks && input.waveformPeaks.length > 0
+        ? input.waveformPeaks
+        : input.kind === "audio"
+        ? [
+            0.35, 0.65, 0.9, 0.55, 0.8, 0.45, 0.85, 0.7, 0.5, 0.95, 0.6,
+            0.4, 0.75, 0.55,
+          ]
+        : [],
+    mediaKey: input.mediaKey || null,
+    mediaUrl: input.mediaUrl || null,
+    mediaSizeBytes: input.mediaSizeBytes || null,
+    mediaMimeType: input.mediaMimeType || null,
+    mediaWidth: input.mediaWidth || null,
+    mediaHeight: input.mediaHeight || null,
+    ageAtCapture,
+    capturedBy,
+    occurredAt,
+  });
+
+  // Increment moments count on parent memory
+  await MemoryModel.findByIdAndUpdate(memory._id, { $inc: { momentsCount: 1 } });
+
+  return moment;
+}
+
+export interface PaginatedMomentsResult {
+  items: MomentDocument[];
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+/**
+ * Fetch moments by filter with pagination
+ */
+export async function getMoments(
+  query: GetMomentsQuery
+): Promise<PaginatedMomentsResult> {
+  const filter: any = {};
+  if (query.memoryId) filter.memoryId = query.memoryId;
+  if (query.childId) filter.childId = query.childId;
+  if (query.kind) filter.kind = query.kind;
+  if (query.search && query.search.trim()) {
+    const q = query.search.trim();
+    filter.$or = [
+      { caption: { $regex: q, $options: "i" } },
+      { verbatimQuote: { $regex: q, $options: "i" } },
+      { textBody: { $regex: q, $options: "i" } },
+      { quoteContext: { $regex: q, $options: "i" } },
+    ];
+  }
+
+  const page = query.page || 1;
+  const limit = query.limit || 10;
+  const skip = (page - 1) * limit;
+
+  const [total, items] = await Promise.all([
+    MomentModel.countDocuments(filter),
+    MomentModel.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+  ]);
+
+  return {
+    items: items as any,
+    total,
+    page,
+    limit,
+    hasMore: skip + items.length < total,
+  };
+}
+
+/**
+ * Delete a moment and purge its R2 media
+ */
+export async function deleteMoment(
+  momentId: string,
+  user: UserDocument
+): Promise<boolean> {
+  const moment = await MomentModel.findById(momentId);
+  if (!moment) {
+    throw new AppError("Moment not found", StatusCodes.NOT_FOUND);
+  }
+
+  const child = await ChildModel.findById(moment.childId);
+  const role = getArchiveRole(child, user._id);
+  if (!role || role === "viewer" || role === "beneficiary") {
+    throw new AppError(
+      "You do not have permission to delete this moment",
+      StatusCodes.FORBIDDEN
+    );
+  }
+  if (role === "contributor") {
+    const authorId = String(moment.capturedBy?.memberId);
+    if (authorId !== String(user._id)) {
+      throw new AppError(
+        "Contributors can only delete moments they personally captured",
+        StatusCodes.FORBIDDEN
+      );
+    }
+  }
+
+  const keyOrUrl = moment.mediaKey || moment.mediaUrl;
+  if (keyOrUrl) {
+    void deleteMediaByUrl(keyOrUrl);
+  }
+
+  await MemoryModel.findByIdAndUpdate(moment.memoryId, {
+    $inc: { momentsCount: -1 },
+  });
+  await MomentModel.findByIdAndDelete(moment._id);
+
+  return true;
+}
+
+/**
+ * Update an existing memory chapter (title, description, locationName, occurredAt)
+ */
+export async function updateMemory(
+  memoryId: string,
+  user: UserDocument,
+  input: UpdateMemoryInput["body"]
+): Promise<MemoryDocument> {
+  const memory = await MemoryModel.findById(memoryId);
+  if (!memory) {
+    throw new AppError("Memory not found", StatusCodes.NOT_FOUND);
+  }
+
+  const child = await ChildModel.findById(memory.childId);
+  const role = getArchiveRole(child, user._id);
+  if (!role || role === "viewer" || role === "beneficiary") {
+    throw new AppError(
+      "You do not have permission to edit this memory",
+      StatusCodes.FORBIDDEN
+    );
+  }
+  if (role === "contributor") {
+    const authorId = String(memory.capturedBy?.memberId);
+    if (authorId !== String(user._id)) {
+      throw new AppError(
+        "Contributors can only edit memories they personally captured",
+        StatusCodes.FORBIDDEN
+      );
+    }
+  }
+
+  if (input.title !== undefined) memory.title = input.title;
+  if (input.description !== undefined) memory.description = input.description;
+  if (input.locationName !== undefined) memory.locationName = input.locationName;
+  if (input.isFavorite !== undefined) memory.isFavorite = input.isFavorite;
+  if (input.occurredAt !== undefined) {
+    memory.occurredAt = new Date(input.occurredAt);
+    memory.displayDate = memory.occurredAt.toLocaleDateString("en-US", {
+      weekday: "long",
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+  }
+
+  await memory.save();
+  return memory;
+}
+
+/**
+ * Update an existing moment (caption, textBody, verbatimQuote, quoteContext)
+ */
+export async function updateMoment(
+  momentId: string,
+  user: UserDocument,
+  input: UpdateMomentInput["body"]
+): Promise<MomentDocument> {
+  const moment = await MomentModel.findById(momentId);
+  if (!moment) {
+    throw new AppError("Moment not found", StatusCodes.NOT_FOUND);
+  }
+
+  const child = await ChildModel.findById(moment.childId);
+  const role = getArchiveRole(child, user._id);
+  if (!role || role === "viewer" || role === "beneficiary") {
+    throw new AppError(
+      "You do not have permission to edit this moment",
+      StatusCodes.FORBIDDEN
+    );
+  }
+  if (role === "contributor") {
+    const authorId = String(moment.capturedBy?.memberId);
+    if (authorId !== String(user._id)) {
+      throw new AppError(
+        "Contributors can only edit moments they personally captured",
+        StatusCodes.FORBIDDEN
+      );
+    }
+  }
+
+  if (input.caption !== undefined) moment.caption = input.caption;
+  if (input.textBody !== undefined) moment.textBody = input.textBody;
+  if (input.verbatimQuote !== undefined)
+    moment.verbatimQuote = input.verbatimQuote;
+  if (input.quoteContext !== undefined) moment.quoteContext = input.quoteContext;
+
+  await moment.save();
+  return moment;
+}
+
