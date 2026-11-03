@@ -1,7 +1,14 @@
 import mongoose, { Document, Schema } from "mongoose";
 import { UserDocument } from "../../user/model/user.model";
 
-export type ChildGender = "girl" | "boy";
+export type RelationshipType =
+  | "child"
+  | "partner"
+  | "friend"
+  | "family"
+  | "self";
+
+export type ChildGender = "girl" | "boy" | "female" | "male" | "other";
 
 export interface ChildBirthDate {
   year: number;
@@ -12,6 +19,7 @@ export interface ChildBirthDate {
 
 export interface ChildInput {
   firstName: string;
+  relationshipType?: RelationshipType;
   gender: ChildGender;
   birthDate: ChildBirthDate;
   coverVolumeTitle?: string;
@@ -25,6 +33,7 @@ export interface ChildInput {
 
 export interface ChildDocument extends Document {
   firstName: string;
+  relationshipType: RelationshipType;
   gender: ChildGender;
   birthDate: ChildBirthDate;
   coverVolumeTitle?: string;
@@ -41,9 +50,15 @@ export interface ChildDocument extends Document {
 const childSchema = new Schema<ChildDocument>(
   {
     firstName: { type: String, required: true, trim: true },
+    relationshipType: {
+      type: String,
+      enum: ["child", "partner", "friend", "family", "self"],
+      required: true,
+      default: "child",
+    },
     gender: {
       type: String,
-      enum: ["girl", "boy"],
+      enum: ["girl", "boy", "female", "male", "other"],
       required: true,
       default: "girl",
     },

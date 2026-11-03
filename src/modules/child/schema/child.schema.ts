@@ -4,10 +4,15 @@ const objectIdRegex = /^[0-9a-fA-F]{24}$/;
 
 export const createChildSchema = object({
   body: object({
-    firstName: string().min(1, "Child's first name is required").trim(),
-    gender: z.enum(["girl", "boy"], {
-      errorMap: () => ({ message: "Gender must be 'girl' or 'boy'" }),
-    }),
+    firstName: string().min(1, "First name is required").trim(),
+    relationshipType: z
+      .enum(["child", "partner", "friend", "family", "self"])
+      .optional()
+      .default("child"),
+    gender: z
+      .enum(["girl", "boy", "female", "male", "other"])
+      .optional()
+      .default("girl"),
     birthDate: object({
       year: number().int().min(1900).max(2100),
       monthIndex: number().int().min(0).max(11),
@@ -25,7 +30,10 @@ export const updateChildSchema = object({
   }),
   body: object({
     firstName: string().min(1).trim().optional(),
-    gender: z.enum(["girl", "boy"]).optional(),
+    relationshipType: z
+      .enum(["child", "partner", "friend", "family", "self"])
+      .optional(),
+    gender: z.enum(["girl", "boy", "female", "male", "other"]).optional(),
     birthDate: object({
       year: number().int().min(1900).max(2100),
       monthIndex: number().int().min(0).max(11),
