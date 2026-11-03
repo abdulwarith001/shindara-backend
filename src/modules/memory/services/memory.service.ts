@@ -12,6 +12,7 @@ import {
   CreateMemoryInput,
   CreateMomentInput,
   GetMomentsQuery,
+  MergeMemoriesInput,
   UpdateMemoryInput,
   UpdateMomentInput,
 } from "../schema/memory.schema";
@@ -477,4 +478,113 @@ export async function updateMoment(
   await moment.save();
   return moment;
 }
+
+/**
+ * Merge multiple source memory chapters into a single target chapter.
+ * All moments are transferred, destination chapter title/description is updated,
+ * and source chapters are safely removed without deleting their moments or media.
+ */
+export async function mergeMemories(
+  user: UserDocument,
+  input: MergeMemoriesInput
+): Promise<MemoryDocument & { moments: MomentDocument[] }> {
+  const { sourceMemoryIds, targetMemoryId, mergedTitle, mergedDescription } =
+    input;
+
+  const targetMemory = await MemoryModel.findById(targetMemoryId);
+  if (!targetMemory) {
+    throw new AppError("Target chapter not found", StatusCodes.NOT_FOUND);
+  }
+
+  const child = await ChildModel.findById(targetMemory.childId);
+  if (!child) {
+    throw new AppError("Keepsake archive not found", StatusCodes.NOT_FOUND);
+  }
+
+  const role = getArchiveRole(child, user._id);
+  if (!role || role === "viewer" || role === "beneficiary") {
+    throw new AppError(
+      "You do not have permission to merge chapters in this keepsake archive",
+      StatusCodes.FORBIDDEN
+    );
+  }
+
+  // Filter out target from source IDs
+  const uniqueSourceIds = Array.from(new Set(sourceMemoryIds)).filter(
+    (id) => String(id) !== String(targetMemoryId)
+  );
+
+  if (uniqueSourceIds.length === 0) {
+    throw new AppError(
+      "Please select at least one different chapter to merge into this one",
+      StatusCodes.BAD_REQUEST
+    );
+  }
+
+  const sourceMemories = await MemoryModel.find({
+    _id: { $in: uniqueSourceIds },
+    childId: targetMemory.childId,
+  });
+
+  if (sourceMemories.length === 0) {
+    throw new AppError(
+      "No matching source chapters found in this keepsake archive",
+      StatusCodes.NOT_FOUND
+    );
+  }
+
+  const validSourceObjectIds = sourceMemories.map((m) => m._id);
+
+  // Transfer all moments from source memories to target memory
+  await MomentModel.updateMany(
+    { memoryId: { $in: validSourceObjectIds } },
+    { $set: { memoryId: targetMemory._id } }
+  );
+
+  // Update target memory title / description if specified
+  if (mergedTitle && mergedTitle.trim()) {
+    targetMemory.title = mergedTitle.trim();
+  }
+  if (mergedDescription !== undefined) {
+    targetMemory.description = mergedDescription.trim() || undefined;
+  }
+
+  // Recompute momentsCount on target memory
+  const totalMoments = await MomentModel.countDocuments({
+    memoryId: targetMemory._id,
+  });
+  targetMemory.momentsCount = totalMoments;
+
+  // If earliest transferred moment occurred earlier, update occurredAt
+  const earliestMoment = await MomentModel.findOne({
+    memoryId: targetMemory._id,
+  })
+    .sort({ occurredAt: 1 })
+    .select("occurredAt");
+
+  if (
+    earliestMoment?.occurredAt &&
+    earliestMoment.occurredAt < targetMemory.occurredAt
+  ) {
+    targetMemory.occurredAt = earliestMoment.occurredAt;
+    targetMemory.displayDate = formatDisplayDate(earliestMoment.occurredAt);
+  }
+
+  await targetMemory.save();
+
+  // Remove the now-empty source memories (moments & media are preserved!)
+  await MemoryModel.deleteMany({ _id: { $in: validSourceObjectIds } });
+
+  // Return updated target memory with moments
+  const moments = await MomentModel.find({ memoryId: targetMemory._id }).sort({
+    occurredAt: 1,
+    createdAt: 1,
+  });
+
+  return {
+    ...targetMemory.toObject(),
+    moments,
+  } as any;
+}
+
 

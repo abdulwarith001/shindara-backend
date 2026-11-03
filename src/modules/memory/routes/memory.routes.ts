@@ -9,6 +9,7 @@ import {
   getMemoriesHandler,
   getMemoryByIdHandler,
   getMomentsHandler,
+  mergeMemoriesHandler,
   updateMemoryHandler,
   updateMomentHandler,
 } from "../controller/memory.controller";
@@ -17,6 +18,7 @@ import {
   createMomentSchema,
   getMemoriesSchema,
   getMomentsSchema,
+  mergeMemoriesSchema,
   updateMemorySchema,
   updateMomentSchema,
 } from "../schema/memory.schema";
@@ -31,6 +33,7 @@ router.post("/", validate(createMemorySchema), createMemoryHandler);
 router.get("/", validate(getMemoriesSchema), getMemoriesHandler);
 
 // Cross-memory moment queries, updates & deletion
+router.post("/merge", validate(mergeMemoriesSchema), mergeMemoriesHandler);
 router.get("/moments", validate(getMomentsSchema), getMomentsHandler);
 router.patch(
   "/moments/:momentId",

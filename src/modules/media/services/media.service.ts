@@ -102,7 +102,6 @@ export async function generateR2PresignedUrl({
     Bucket: bucketName,
     Key: fileKey,
     ContentType: mimeType,
-    ContentLength: sizeBytes,
     Metadata: metadata,
   });
 

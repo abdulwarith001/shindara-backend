@@ -9,6 +9,7 @@ import {
   getMemoriesByChild,
   getMemoryById,
   getMoments,
+  mergeMemories,
   updateMemory,
   updateMoment,
 } from "../services/memory.service";
@@ -83,5 +84,12 @@ export const updateMomentHandler = asyncHandler(
   async (req: Request, res: Response) => {
     const moment = await updateMoment(String(req.params.momentId), res.locals.user, req.body);
     return res.status(200).json(successResponse(moment, "Moment updated successfully"));
+  }
+);
+
+export const mergeMemoriesHandler = asyncHandler(
+  async (req: Request, res: Response) => {
+    const memory = await mergeMemories(res.locals.user, req.body);
+    return res.status(200).json(successResponse(memory, "Chapters merged successfully"));
   }
 );

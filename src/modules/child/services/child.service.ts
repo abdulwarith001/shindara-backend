@@ -138,6 +138,8 @@ export async function updateChild(
   }
 
   if (update.firstName !== undefined) child.firstName = update.firstName;
+  if (update.relationshipType !== undefined)
+    child.relationshipType = update.relationshipType;
   if (update.gender !== undefined) child.gender = update.gender;
   if (update.birthDate !== undefined) child.birthDate = update.birthDate;
   if (update.coverVolumeTitle !== undefined)

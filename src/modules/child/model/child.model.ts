@@ -22,8 +22,8 @@ export interface ChildInput {
   relationshipType?: RelationshipType;
   gender: ChildGender;
   birthDate: ChildBirthDate;
-  coverVolumeTitle?: string;
-  avatarUri?: string;
+  coverVolumeTitle?: string | null;
+  avatarUri?: string | null;
   creator: UserDocument["_id"];
   beneficiaryId?: mongoose.Types.ObjectId;
   archivistIds?: mongoose.Types.ObjectId[];
@@ -36,8 +36,8 @@ export interface ChildDocument extends Document {
   relationshipType: RelationshipType;
   gender: ChildGender;
   birthDate: ChildBirthDate;
-  coverVolumeTitle?: string;
-  avatarUri?: string;
+  coverVolumeTitle?: string | null;
+  avatarUri?: string | null;
   creator: mongoose.Types.ObjectId;
   beneficiaryId?: mongoose.Types.ObjectId;
   archivistIds: mongoose.Types.ObjectId[];

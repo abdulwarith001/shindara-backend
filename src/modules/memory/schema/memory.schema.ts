@@ -25,7 +25,7 @@ export const getMemoriesSchema = z.object({
       .min(1, "childId cannot be empty"),
     search: z.string().optional(),
     page: z.coerce.number().int().positive().default(1),
-    limit: z.coerce.number().int().positive().max(50).default(10),
+    limit: z.coerce.number().int().positive().max(100).default(10),
   }),
 });
 
@@ -66,7 +66,7 @@ export const getMomentsSchema = z.object({
     kind: z.enum(["quote", "audio", "image", "video", "text"]).optional(),
     search: z.string().optional(),
     page: z.coerce.number().int().positive().default(1),
-    limit: z.coerce.number().int().positive().max(50).default(10),
+    limit: z.coerce.number().int().positive().max(100).default(10),
   }),
 });
 
@@ -106,4 +106,19 @@ export const updateMomentSchema = z.object({
 });
 
 export type UpdateMomentInput = z.infer<typeof updateMomentSchema>;
+
+export const mergeMemoriesSchema = z.object({
+  body: z.object({
+    sourceMemoryIds: z
+      .array(z.string().min(1, "Source chapter ID cannot be empty"))
+      .min(1, "At least one source chapter ID is required"),
+    targetMemoryId: z
+      .string({ required_error: "targetMemoryId is required" })
+      .min(1, "targetMemoryId cannot be empty"),
+    mergedTitle: z.string().max(120).optional(),
+    mergedDescription: z.string().max(1000).optional(),
+  }),
+});
+
+export type MergeMemoriesInput = z.infer<typeof mergeMemoriesSchema>["body"];
 

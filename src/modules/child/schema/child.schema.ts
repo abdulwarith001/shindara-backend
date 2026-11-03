@@ -19,8 +19,8 @@ export const createChildSchema = object({
       day: number().int().min(1).max(31),
       isoDate: string().min(1, "ISO date string is required"),
     }),
-    coverVolumeTitle: string().optional(),
-    avatarUri: string().optional(),
+    coverVolumeTitle: string().nullable().optional(),
+    avatarUri: string().nullable().optional(),
   }),
 });
 
@@ -40,8 +40,8 @@ export const updateChildSchema = object({
       day: number().int().min(1).max(31),
       isoDate: string().min(1),
     }).optional(),
-    coverVolumeTitle: string().optional(),
-    avatarUri: string().optional(),
+    coverVolumeTitle: string().nullable().optional(),
+    avatarUri: string().nullable().optional(),
   }),
 });
 
