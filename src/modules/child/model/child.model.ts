@@ -21,6 +21,9 @@ export interface ChildInput {
   firstName: string;
   relationshipType?: RelationshipType;
   gender: ChildGender;
+  subjectRoleLabel?: string | null;
+  creatorRoleLabel?: string | null;
+  memberRoleLabels?: Record<string, string>;
   birthDate: ChildBirthDate;
   coverVolumeTitle?: string | null;
   avatarUri?: string | null;
@@ -35,6 +38,9 @@ export interface ChildDocument extends Document {
   firstName: string;
   relationshipType: RelationshipType;
   gender: ChildGender;
+  subjectRoleLabel?: string | null;
+  creatorRoleLabel?: string | null;
+  memberRoleLabels?: Record<string, string>;
   birthDate: ChildBirthDate;
   coverVolumeTitle?: string | null;
   avatarUri?: string | null;
@@ -61,6 +67,12 @@ const childSchema = new Schema<ChildDocument>(
       enum: ["girl", "boy", "female", "male", "other"],
       required: true,
       default: "girl",
+    },
+    subjectRoleLabel: { type: String, trim: true, default: null },
+    creatorRoleLabel: { type: String, trim: true, default: null },
+    memberRoleLabels: {
+      type: Schema.Types.Mixed,
+      default: {},
     },
     birthDate: {
       year: { type: Number, required: true },

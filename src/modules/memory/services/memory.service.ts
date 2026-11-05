@@ -2,7 +2,10 @@ import mongoose from "mongoose";
 import { StatusCodes } from "http-status-codes";
 import { AppError } from "../../../shared/utils/customErrors";
 import ChildModel from "../../child/model/child.model";
-import { getArchiveRole } from "../../child/services/child.service";
+import {
+  getArchiveRole,
+  resolveKeepsakeRoleContext,
+} from "../../child/services/child.service";
 import { UserDocument } from "../../user/model/user.model";
 import { MemoryModel, MemoryDocument, CapturedBySummary } from "../model/memory.model";
 import { MomentModel, MomentDocument } from "../model/moment.model";
@@ -17,22 +20,91 @@ import {
   UpdateMomentInput,
 } from "../schema/memory.schema";
 
-function resolveCapturedBy(user: UserDocument): CapturedBySummary {
-  const roleTitle: "Father" | "Mother" | "Guardian" =
-    user.roleLabel === "Mother"
-      ? "Mother"
-      : user.roleLabel === "Guardian"
-      ? "Guardian"
-      : "Father";
+function roleTitleToSlug(roleTitle: string): string {
+  const lower = (roleTitle || "").toLowerCase();
+  if (lower === "mother" || lower === "mom") return "mom";
+  if (lower === "father" || lower === "dad") return "dad";
+  if (lower === "guardian") return "guardian";
+  return lower.replace(/\s+/g, "_") || "archivist";
+}
 
-  const role: "dad" | "mom" | "guardian" =
-    roleTitle === "Mother" ? "mom" : roleTitle === "Guardian" ? "guardian" : "dad";
+function resolveCapturedBy(user: UserDocument, child?: any): CapturedBySummary {
+  const uid = String(user._id);
+  let roleTitle = String(user.roleLabel || "Archivist").trim();
+
+  if (child) {
+    const ctx = resolveKeepsakeRoleContext(child);
+    if (ctx.memberRoleLabels[uid]) {
+      roleTitle = ctx.memberRoleLabels[uid];
+    } else if (uid === ctx.creatorId) {
+      roleTitle = ctx.creatorRoleLabel;
+    } else if (
+      child.relationshipType === "partner" ||
+      child.relationshipType === "friend"
+    ) {
+      roleTitle = ctx.subjectRoleLabel;
+    }
+  }
 
   return {
     memberId: user._id as mongoose.Types.ObjectId,
     name: user.name,
-    role,
+    role: roleTitleToSlug(roleTitle),
     roleTitle,
+  };
+}
+
+async function buildLiveMemberDirectory(
+  childId: string | mongoose.Types.ObjectId
+): Promise<Map<string, { name: string; roleTitle: string }>> {
+  const directory = new Map<string, { name: string; roleTitle: string }>();
+  const child = await ChildModel.findById(childId)
+    .populate("creator", "name roleLabel")
+    .populate("archivistIds", "name roleLabel")
+    .populate("contributorIds", "name roleLabel")
+    .populate("viewerIds", "name roleLabel")
+    .lean();
+
+  if (!child) return directory;
+
+  const ctx = resolveKeepsakeRoleContext(child);
+  const allMembers = [
+    child.creator,
+    ...(Array.isArray(child.archivistIds) ? child.archivistIds : []),
+    ...(Array.isArray(child.contributorIds) ? child.contributorIds : []),
+    ...(Array.isArray(child.viewerIds) ? child.viewerIds : []),
+  ];
+
+  for (const m of allMembers) {
+    if (m && typeof m === "object" && (m as any)._id) {
+      const mid = String((m as any)._id);
+      const roleTitle =
+        ctx.memberRoleLabels[mid] ||
+        (mid === ctx.creatorId ? ctx.creatorRoleLabel : (m as any).roleLabel) ||
+        "Archivist";
+      directory.set(mid, {
+        name: (m as any).name || "Family",
+        roleTitle,
+      });
+    }
+  }
+
+  return directory;
+}
+
+function enrichCapturedBy(
+  capturedBy: any,
+  directory: Map<string, { name: string; roleTitle: string }>
+) {
+  if (!capturedBy) return capturedBy;
+  const memberId = capturedBy.memberId ? String(capturedBy.memberId) : "";
+  const live = memberId ? directory.get(memberId) : undefined;
+  if (!live) return capturedBy;
+  return {
+    ...capturedBy,
+    name: live.name || capturedBy.name,
+    roleTitle: live.roleTitle || capturedBy.roleTitle,
+    role: roleTitleToSlug(live.roleTitle || capturedBy.roleTitle),
   };
 }
 
@@ -52,7 +124,9 @@ export async function createMemory(
   user: UserDocument,
   input: CreateMemoryInput["body"]
 ): Promise<MemoryDocument> {
-  const child = await ChildModel.findById(input.childId);
+  const child = await ChildModel.findById(input.childId)
+    .populate("creator", "name roleLabel")
+    .populate("archivistIds", "name roleLabel");
   if (!child) {
     throw new AppError("Child profile not found", StatusCodes.NOT_FOUND);
   }
@@ -73,7 +147,7 @@ export async function createMemory(
 
   const occurredAt = input.occurredAt ? new Date(input.occurredAt) : new Date();
   const displayDate = formatDisplayDate(occurredAt);
-  const capturedBy = resolveCapturedBy(user);
+  const capturedBy = resolveCapturedBy(user, child);
 
   const memory = await MemoryModel.create({
     childId: child._id,
@@ -121,13 +195,14 @@ export async function getMemoriesByChild(
   const limit = query?.limit || 10;
   const skip = (page - 1) * limit;
 
-  const [total, memories] = await Promise.all([
+  const [total, memories, directory] = await Promise.all([
     MemoryModel.countDocuments(filter),
     MemoryModel.find(filter)
       .sort({ occurredAt: -1, createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .lean(),
+    buildLiveMemberDirectory(childId),
   ]);
 
   const memoryIds = memories.map((m) => m._id);
@@ -141,11 +216,15 @@ export async function getMemoriesByChild(
     if (!momentsByMemoryId.has(key)) {
       momentsByMemoryId.set(key, []);
     }
-    momentsByMemoryId.get(key)!.push(moment as any);
+    momentsByMemoryId.get(key)!.push({
+      ...moment,
+      capturedBy: enrichCapturedBy(moment.capturedBy, directory),
+    } as any);
   }
 
   const items = memories.map((m) => ({
     ...m,
+    capturedBy: enrichCapturedBy(m.capturedBy, directory),
     moments: momentsByMemoryId.get(String(m._id)) || [],
   })) as any;
 
@@ -169,13 +248,20 @@ export async function getMemoryById(
     throw new AppError("Memory not found", StatusCodes.NOT_FOUND);
   }
 
-  const moments = await MomentModel.find({ memoryId: memory._id })
-    .sort({ createdAt: -1 })
-    .lean();
+  const [moments, directory] = await Promise.all([
+    MomentModel.find({ memoryId: memory._id })
+      .sort({ createdAt: -1 })
+      .lean(),
+    buildLiveMemberDirectory(memory.childId),
+  ]);
 
   return {
     ...memory,
-    moments: moments as any,
+    capturedBy: enrichCapturedBy(memory.capturedBy, directory),
+    moments: moments.map((m) => ({
+      ...m,
+      capturedBy: enrichCapturedBy(m.capturedBy, directory),
+    })) as any,
   } as any;
 }
 
@@ -238,7 +324,9 @@ export async function createMoment(
     throw new AppError("Memory not found", StatusCodes.NOT_FOUND);
   }
 
-  const child = await ChildModel.findById(memory.childId);
+  const child = await ChildModel.findById(memory.childId)
+    .populate("creator", "name roleLabel")
+    .populate("archivistIds", "name roleLabel");
   if (!child) {
     throw new AppError("Child profile not found", StatusCodes.NOT_FOUND);
   }
@@ -259,7 +347,7 @@ export async function createMoment(
 
   const occurredAt = input.occurredAt ? new Date(input.occurredAt) : new Date();
   const ageAtCapture = calculateExactAge(child.birthDate, occurredAt);
-  const capturedBy = resolveCapturedBy(user);
+  const capturedBy = resolveCapturedBy(user, child);
 
   const moment = await MomentModel.create({
     memoryId: memory._id,

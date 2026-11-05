@@ -18,6 +18,7 @@ export const lookupInviteSchema = object({
 export const claimExistingInviteSchema = object({
   body: object({
     code: string().min(4, "Invite code is required").toUpperCase().trim(),
+    roleLabel: string().min(1).trim().optional(),
   }),
 });
 
@@ -27,9 +28,7 @@ export const claimNewUserInviteSchema = object({
     name: string().min(1, "Full name is required").trim(),
     email: string().email("Valid email is required").toLowerCase().trim(),
     password: string().min(6, "Password must be at least 6 characters"),
-    roleLabel: z
-      .enum(["Father", "Mother", "Guardian", "Co-Parent", "Family", "Daughter", "Son", "Child"])
-      .default("Mother"),
+    roleLabel: string().min(1).trim().default("Mother"),
   }),
 });
 

@@ -84,7 +84,11 @@ export const lookupInviteHandler = asyncHandler(
 export const claimExistingUserHandler = asyncHandler(
   async (req: Request<{}, {}, ClaimExistingInviteInput>, res: Response) => {
     const userId = res.locals.user._id;
-    const claimed = await claimInviteForExistingUser(req.body.code, userId);
+    const claimed = await claimInviteForExistingUser(
+      req.body.code,
+      userId,
+      req.body.roleLabel
+    );
 
     return res.json(
       successResponse(

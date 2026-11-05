@@ -5,7 +5,7 @@ export const createUserSchema = object({
     name: string().min(1, "Name is required").trim(),
     email: string().email("Valid email is required").toLowerCase().trim(),
     password: string().min(6, "Password must be at least 6 characters"),
-    roleLabel: z.enum(["Father", "Mother", "Guardian", "Co-Parent", "Family"]).default("Co-Parent"),
+    roleLabel: string().min(1).trim().default("Archivist"),
     avatarUrl: string().url().optional(),
   }),
 });
@@ -13,8 +13,9 @@ export const createUserSchema = object({
 export const updateUserProfileSchema = object({
   body: object({
     name: string().min(1).trim().optional(),
-    roleLabel: z.enum(["Father", "Mother", "Guardian", "Co-Parent", "Family"]).optional(),
+    roleLabel: string().min(1).trim().optional(),
     avatarUrl: string().url().optional(),
+    childId: string().optional(),
   }),
 });
 

@@ -23,7 +23,7 @@ export async function createCapsuleHandler(
     }
 
     const authorName = user.name || "Family Member";
-    const authorRole = user.roleTitle || user.role || "Archivist";
+    const authorRole = user.roleLabel || user.roleTitle || user.role || "Archivist";
 
     const capsule = await createCapsule(
       childId,

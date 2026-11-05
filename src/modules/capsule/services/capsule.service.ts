@@ -1,7 +1,10 @@
 import mongoose from "mongoose";
 import TimeCapsuleModel, { TimeCapsuleDocument } from "../model/capsule.model";
 import ChildModel from "../../child/model/child.model";
-import { getArchiveRole } from "../../child/services/child.service";
+import {
+  getArchiveRole,
+  resolveKeepsakeRoleContext,
+} from "../../child/services/child.service";
 import { AppError } from "../../../shared/utils/customErrors";
 import { CreateCapsuleInput, UpdateCapsuleInput } from "../schema/capsule.schema";
 
@@ -12,7 +15,9 @@ export async function createCapsule(
   authorRole: string,
   input: CreateCapsuleInput
 ) {
-  const child = await ChildModel.findById(childId);
+  const child = await ChildModel.findById(childId)
+    .populate("creator", "name roleLabel")
+    .populate("archivistIds", "name roleLabel");
   if (!child) {
     throw new AppError("Child archive not found", 404);
   }
@@ -25,6 +30,12 @@ export async function createCapsule(
     );
   }
 
+  const ctx = resolveKeepsakeRoleContext(child);
+  const resolvedAuthorRole =
+    ctx.memberRoleLabels[String(userId)] ||
+    (String(userId) === ctx.creatorId ? ctx.creatorRoleLabel : authorRole) ||
+    authorRole;
+
   const unlockDate = new Date(input.unlockDate);
   if (isNaN(unlockDate.getTime())) {
     throw new AppError("Invalid unlock date format", 400);
@@ -34,7 +45,7 @@ export async function createCapsule(
     childId: child._id,
     authorId: new mongoose.Types.ObjectId(userId),
     authorName,
-    authorRole,
+    authorRole: resolvedAuthorRole,
     title: input.title.trim(),
     milestone: input.milestone.trim(),
     unlockDate,
@@ -48,7 +59,10 @@ export async function createCapsule(
 }
 
 export async function getCapsulesForChild(childId: string, userId: string) {
-  const child = await ChildModel.findById(childId);
+  const child = await ChildModel.findById(childId)
+    .populate("creator", "name roleLabel")
+    .populate("archivistIds", "name roleLabel")
+    .populate("contributorIds", "name roleLabel");
   if (!child) {
     throw new AppError("Child archive not found", 404);
   }
@@ -56,6 +70,19 @@ export async function getCapsulesForChild(childId: string, userId: string) {
   const role = getArchiveRole(child, userId);
   if (!role) {
     throw new AppError("You do not have permission to view this child's vault", 403);
+  }
+
+  const ctx = resolveKeepsakeRoleContext(child);
+  const memberNames = new Map<string, string>();
+  const allMembers = [
+    child.creator,
+    ...(Array.isArray(child.archivistIds) ? child.archivistIds : []),
+    ...(Array.isArray(child.contributorIds) ? child.contributorIds : []),
+  ];
+  for (const m of allMembers) {
+    if (m && typeof m === "object" && (m as any)._id && (m as any).name) {
+      memberNames.set(String((m as any)._id), (m as any).name);
+    }
   }
 
   const capsules = await TimeCapsuleModel.find({ childId: child._id }).sort({
@@ -67,7 +94,10 @@ export async function getCapsulesForChild(childId: string, userId: string) {
 
   return capsules.map((cap) => {
     const isLocked = now < cap.unlockDate;
-    const isAuthor = String(cap.authorId) === String(userId);
+    const authorIdStr = String(cap.authorId);
+    const isAuthor = authorIdStr === String(userId);
+    const liveRole = ctx.memberRoleLabels[authorIdStr] || cap.authorRole;
+    const liveName = memberNames.get(authorIdStr) || cap.authorName;
 
     // Vault Secrecy Rule: If locked and caller is not the author, hide content and media
     const shouldHideContent = isLocked && !isAuthor;
@@ -76,8 +106,8 @@ export async function getCapsulesForChild(childId: string, userId: string) {
       _id: cap._id,
       childId: cap.childId,
       authorId: cap.authorId,
-      authorName: cap.authorName,
-      authorRole: cap.authorRole,
+      authorName: liveName,
+      authorRole: liveRole,
       title: cap.title,
       milestone: cap.milestone,
       unlockDate: cap.unlockDate,

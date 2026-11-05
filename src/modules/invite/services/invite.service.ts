@@ -12,6 +12,9 @@ import {
 import {
   addArchivistToChild,
   addMemberToChild,
+  formatKeepsakeForViewer,
+  inferDefaultSubjectRole,
+  resolveKeepsakeRoleContext,
 } from "../../child/services/child.service";
 
 function generateInviteCode(): string {
@@ -68,11 +71,21 @@ export async function createInvite(
     attempts++;
   }
 
+  const firstChild = children[0];
+  let resolvedInviterRole = inviterRole;
+  if (firstChild) {
+    const ctx = resolveKeepsakeRoleContext(firstChild);
+    resolvedInviterRole =
+      ctx.memberRoleLabels[String(inviterId)] ||
+      ctx.creatorRoleLabel ||
+      inviterRole;
+  }
+
   const invite = await InviteModel.create({
     code,
     inviter: inviterObjectId,
     inviterName,
-    inviterRole,
+    inviterRole: resolvedInviterRole,
     childIds: childObjectIds,
     childName: input.childName,
     childBirthYear: input.childBirthYear || 2026,
@@ -101,13 +114,59 @@ export async function lookupInviteByCode(code: string) {
     throw new AppError("This invitation link has expired.", 410);
   }
 
+  let relationshipType: string = "child";
+  let targetGender: string = "girl";
+  let suggestedRoleLabel: string = "Mother";
+  let contextualInviterRole: string = invite.inviterRole || "Father";
+
+  if (invite.childIds && invite.childIds.length > 0) {
+    const firstChild = await ChildModel.findById(invite.childIds[0])
+      .populate("creator", "name email roleLabel avatarUrl")
+      .lean();
+    if (firstChild) {
+      relationshipType = firstChild.relationshipType || "child";
+      targetGender = firstChild.gender || "girl";
+      const ctx = resolveKeepsakeRoleContext(firstChild);
+      const inviterIdStr = invite.inviter ? String(invite.inviter) : ctx.creatorId;
+      contextualInviterRole =
+        ctx.memberRoleLabels[inviterIdStr] ||
+        ctx.creatorRoleLabel ||
+        invite.inviterRole;
+
+      if (relationshipType === "partner" || relationshipType === "friend") {
+        suggestedRoleLabel =
+          ctx.subjectRoleLabel ||
+          inferDefaultSubjectRole(
+            relationshipType,
+            targetGender,
+            firstChild.subjectRoleLabel
+          );
+      } else {
+        if (invite.role === "Beneficiary") {
+          suggestedRoleLabel =
+            targetGender === "girl" || targetGender === "female"
+              ? "Daughter"
+              : targetGender === "boy" || targetGender === "male"
+              ? "Son"
+              : "Child";
+        } else {
+          suggestedRoleLabel =
+            contextualInviterRole === "Father" ? "Mother" : "Father";
+        }
+      }
+    }
+  }
+
   return {
     code: invite.code,
     inviterName: invite.inviterName,
-    inviterRole: invite.inviterRole,
+    inviterRole: contextualInviterRole,
     childName: invite.childName,
     childBirthYear: invite.childBirthYear,
     role: invite.role,
+    relationshipType,
+    targetGender,
+    suggestedRoleLabel,
     status: invite.status,
     expiresAt: invite.expiresAt,
   };
@@ -115,7 +174,8 @@ export async function lookupInviteByCode(code: string) {
 
 export async function claimInviteForExistingUser(
   code: string,
-  userId: string
+  userId: string,
+  roleLabel?: string
 ) {
   const existingInvite = await InviteModel.findOne({
     code: code.toUpperCase(),
@@ -133,7 +193,7 @@ export async function claimInviteForExistingUser(
   // Guard: Inviter cannot accept their own invite
   if (existingInvite.inviter && String(existingInvite.inviter) === String(userId)) {
     throw new AppError(
-      "You cannot accept an invitation you created yourself. Share this link with your co-parent instead.",
+      "You cannot accept an invitation you created yourself. Share this link with your loved one instead.",
       400
     );
   }
@@ -157,14 +217,18 @@ export async function claimInviteForExistingUser(
   let claimedChild = null;
   if (existingInvite.childIds && existingInvite.childIds.length > 0) {
     for (const childId of existingInvite.childIds) {
-      await addMemberToChild(childId, userId, targetRole);
+      await addMemberToChild(childId, userId, targetRole, roleLabel);
     }
-    claimedChild = await ChildModel.findById(existingInvite.childIds[0])
+    const rawChild = await ChildModel.findById(existingInvite.childIds[0])
+      .populate("creator", "name email roleLabel avatarUrl")
       .populate("beneficiaryId", "name email roleLabel avatarUrl")
       .populate("archivistIds", "name email roleLabel avatarUrl")
       .populate("contributorIds", "name email roleLabel avatarUrl")
       .populate("viewerIds", "name email roleLabel avatarUrl")
       .lean();
+    if (rawChild) {
+      claimedChild = formatKeepsakeForViewer(rawChild, userId);
+    }
   }
 
   return { invite: existingInvite.toJSON(), child: claimedChild };
@@ -226,14 +290,23 @@ export async function claimInviteForNewUser(
   let claimedChild = null;
   if (invite.childIds && invite.childIds.length > 0) {
     for (const childId of invite.childIds) {
-      await addMemberToChild(childId, newUser._id, targetRole);
+      await addMemberToChild(
+        childId,
+        newUser._id,
+        targetRole,
+        input.roleLabel
+      );
     }
-    claimedChild = await ChildModel.findById(invite.childIds[0])
+    const rawChild = await ChildModel.findById(invite.childIds[0])
+      .populate("creator", "name email roleLabel avatarUrl")
       .populate("beneficiaryId", "name email roleLabel avatarUrl")
       .populate("archivistIds", "name email roleLabel avatarUrl")
       .populate("contributorIds", "name email roleLabel avatarUrl")
       .populate("viewerIds", "name email roleLabel avatarUrl")
       .lean();
+    if (rawChild) {
+      claimedChild = formatKeepsakeForViewer(rawChild, String(newUser._id));
+    }
   }
 
   // Create session and tokens

@@ -66,15 +66,13 @@ const capturedBySchema = new Schema<CapturedBySummary>(
     name: { type: String, required: true },
     role: {
       type: String,
-      enum: ["dad", "mom", "guardian"],
       required: true,
-      default: "dad",
+      default: "archivist",
     },
     roleTitle: {
       type: String,
-      enum: ["Father", "Mother", "Guardian"],
       required: true,
-      default: "Father",
+      default: "Archivist",
     },
   },
   { _id: false }

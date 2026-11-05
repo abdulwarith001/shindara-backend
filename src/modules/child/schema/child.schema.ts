@@ -13,6 +13,8 @@ export const createChildSchema = object({
       .enum(["girl", "boy", "female", "male", "other"])
       .optional()
       .default("girl"),
+    subjectRoleLabel: string().trim().nullable().optional(),
+    creatorRoleLabel: string().trim().nullable().optional(),
     birthDate: object({
       year: number().int().min(1900).max(2100),
       monthIndex: number().int().min(0).max(11),
@@ -34,6 +36,9 @@ export const updateChildSchema = object({
       .enum(["child", "partner", "friend", "family", "self"])
       .optional(),
     gender: z.enum(["girl", "boy", "female", "male", "other"]).optional(),
+    subjectRoleLabel: string().trim().nullable().optional(),
+    creatorRoleLabel: string().trim().nullable().optional(),
+    viewerRoleLabel: string().trim().nullable().optional(),
     birthDate: object({
       year: number().int().min(1900).max(2100),
       monthIndex: number().int().min(0).max(11),

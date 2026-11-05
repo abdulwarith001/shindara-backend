@@ -3,8 +3,8 @@ import mongoose, { Document, Schema } from "mongoose";
 export interface CapturedBySummary {
   memberId: mongoose.Types.ObjectId;
   name: string;
-  role: "dad" | "mom" | "guardian";
-  roleTitle: "Father" | "Mother" | "Guardian";
+  role: string;
+  roleTitle: string;
 }
 
 export interface MemoryInput {
@@ -38,15 +38,13 @@ const capturedBySchema = new Schema<CapturedBySummary>(
     name: { type: String, required: true },
     role: {
       type: String,
-      enum: ["dad", "mom", "guardian"],
       required: true,
-      default: "dad",
+      default: "archivist",
     },
     roleTitle: {
       type: String,
-      enum: ["Father", "Mother", "Guardian"],
       required: true,
-      default: "Father",
+      default: "Archivist",
     },
   },
   { _id: false }

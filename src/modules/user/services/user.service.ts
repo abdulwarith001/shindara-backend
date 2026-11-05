@@ -1,5 +1,6 @@
 import { FilterQuery, UpdateQuery } from "mongoose";
 import UserModel, { UserDocument, UserInput } from "../model/user.model";
+import ChildModel from "../../child/model/child.model";
 import { AppError } from "../../../shared/utils/customErrors";
 import { deleteMediaByUrl } from "../../media/services/media.service";
 
@@ -21,7 +22,7 @@ export async function findUserById(id: string) {
 
 export async function updateUser(
   query: FilterQuery<UserDocument>,
-  update: UpdateQuery<UserDocument>
+  update: UpdateQuery<UserDocument> & { childId?: string }
 ) {
   // If updating avatar, safely purge previous stale avatar from storage
   if (update.avatarUrl !== undefined) {
@@ -31,9 +32,39 @@ export async function updateUser(
     }
   }
 
-  return UserModel.findOneAndUpdate(query, update, { new: true })
+  const { childId, ...userUpdate } = update as any;
+
+  const updatedUser = await UserModel.findOneAndUpdate(query, userUpdate, {
+    new: true,
+  })
     .select("-password")
     .lean();
+
+  // If a roleLabel was updated and childId is provided, also sync this user's per-keepsake role
+  if (updatedUser && userUpdate.roleLabel && childId) {
+    const child = await ChildModel.findById(childId);
+    if (child) {
+      const uid = String(updatedUser._id);
+      const currentMap: Record<string, string> =
+        child.memberRoleLabels && typeof child.memberRoleLabels === "object"
+          ? { ...child.memberRoleLabels }
+          : {};
+      currentMap[uid] = String(userUpdate.roleLabel).trim();
+      child.memberRoleLabels = currentMap;
+      if (String(child.creator) === uid) {
+        child.creatorRoleLabel = String(userUpdate.roleLabel).trim();
+      } else if (
+        child.relationshipType === "partner" ||
+        child.relationshipType === "friend"
+      ) {
+        child.subjectRoleLabel = String(userUpdate.roleLabel).trim();
+      }
+      child.markModified("memberRoleLabels");
+      await child.save();
+    }
+  }
+
+  return updatedUser;
 }
 
 export async function validatePassword({

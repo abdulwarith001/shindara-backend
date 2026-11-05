@@ -2,11 +2,35 @@ import bcrypt from "bcrypt";
 import mongoose, { Document, Schema } from "mongoose";
 import config from "../../../../config/default";
 
+export type UserRoleLabel =
+  | "Father"
+  | "Mother"
+  | "Guardian"
+  | "Co-Parent"
+  | "Family"
+  | "Boyfriend"
+  | "Girlfriend"
+  | "Husband"
+  | "Wife"
+  | "Fiancé"
+  | "Fiancée"
+  | "Partner"
+  | "Best Friend"
+  | "Close Friend"
+  | "Friend"
+  | "Author"
+  | "Myself"
+  | "Archivist"
+  | "Daughter"
+  | "Son"
+  | "Child"
+  | string;
+
 export interface UserInput {
   name: string;
   email: string;
   password: string;
-  roleLabel: "Father" | "Mother" | "Guardian" | "Co-Parent" | "Family";
+  roleLabel: UserRoleLabel;
   avatarUrl?: string;
 }
 
@@ -29,8 +53,8 @@ const userSchema = new Schema<UserDocument>(
     password: { type: String, required: true },
     roleLabel: {
       type: String,
-      enum: ["Father", "Mother", "Guardian", "Co-Parent", "Family"],
-      default: "Co-Parent",
+      trim: true,
+      default: "Archivist",
     },
     avatarUrl: { type: String, default: null },
   },
