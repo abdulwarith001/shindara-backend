@@ -117,8 +117,15 @@ function formatDisplayDate(date: Date): string {
   });
 }
 
+const AUTO_DATE_CHAPTER_REGEX =
+  /^(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}(st|nd|rd|th),\s+\d{4}$/i;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
- * Create a new Memory chapter/outing
+ * Create a new Memory chapter/outing (deduplicating auto-created date chapters on the same day)
  */
 export async function createMemory(
   user: UserDocument,
@@ -145,13 +152,28 @@ export async function createMemory(
     );
   }
 
+  const trimmedTitle = input.title.trim();
+
+  // If this is an auto-generated date chapter (e.g., "November 5th, 2026"),
+  // reuse the existing date chapter for this keepsake if one already exists
+  if (AUTO_DATE_CHAPTER_REGEX.test(trimmedTitle)) {
+    const existingDateMemory = await MemoryModel.findOne({
+      childId: child._id,
+      title: { $regex: `^\\s*${escapeRegex(trimmedTitle)}\\s*$`, $options: "i" },
+    }).sort({ createdAt: -1 });
+
+    if (existingDateMemory) {
+      return existingDateMemory;
+    }
+  }
+
   const occurredAt = input.occurredAt ? new Date(input.occurredAt) : new Date();
   const displayDate = formatDisplayDate(occurredAt);
   const capturedBy = resolveCapturedBy(user, child);
 
   const memory = await MemoryModel.create({
     childId: child._id,
-    title: input.title,
+    title: trimmedTitle,
     description: input.description || null,
     locationName: input.locationName || null,
     occurredAt,
