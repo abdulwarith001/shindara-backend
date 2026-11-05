@@ -421,8 +421,12 @@ export async function updateMemory(
   }
 
   if (input.title !== undefined) memory.title = input.title;
-  if (input.description !== undefined) memory.description = input.description;
-  if (input.locationName !== undefined) memory.locationName = input.locationName;
+  if (input.description !== undefined) {
+    memory.description = input.description?.trim() || undefined;
+  }
+  if (input.locationName !== undefined) {
+    memory.locationName = input.locationName?.trim() || undefined;
+  }
   if (input.isFavorite !== undefined) memory.isFavorite = input.isFavorite;
   if (input.occurredAt !== undefined) {
     memory.occurredAt = new Date(input.occurredAt);

@@ -78,8 +78,8 @@ export const updateMemorySchema = z.object({
   }),
   body: z.object({
     title: z.string().min(1).max(120).optional(),
-    description: z.string().max(1000).optional(),
-    locationName: z.string().max(120).optional(),
+    description: z.string().max(1000).nullable().optional(),
+    locationName: z.string().max(120).nullable().optional(),
     occurredAt: z.string().datetime().optional(),
     isFavorite: z.boolean().optional(),
   }),
