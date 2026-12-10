@@ -10,6 +10,7 @@ import memoryRoutes from "../../modules/memory/routes/memory.routes";
 import exportRoutes from "../../modules/export/routes/export.routes";
 import capsuleRoutes from "../../modules/capsule/routes/capsule.routes";
 import deserializeUser from "../middlewares/deserializeUser";
+import { renderDeleteAccountHtml, renderPrivacyPolicyHtml } from "./legalPages";
 
 const createServer = () => {
   const app = express();
@@ -44,6 +45,17 @@ const createServer = () => {
   // Health check
   app.get("/health", (req, res) => {
     res.status(200).json({ status: "healthy", timestamp: new Date().toISOString() });
+  });
+
+  // Public Legal & Play Store Compliance Pages
+  app.get("/privacy", (req, res) => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.status(200).send(renderPrivacyPolicyHtml());
+  });
+
+  app.get("/delete-account", (req, res) => {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.status(200).send(renderDeleteAccountHtml());
   });
 
   // Apple App Site Association
